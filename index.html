@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>MiniCraft Móvil</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body { margin: 0; overflow: hidden; background: #87CEEB; touch-action: none; font-family: sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #crosshair {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      color: white; font-size: 24px; font-weight: bold; pointer-events: none;
+      text-shadow: 1px 1px 3px #000;
+    }
+    #hotbar {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 8px; background: rgba(0,0,0,0.4); padding: 6px; border-radius: 10px;
+    }
+    .slot { width: 38px; height: 38px; border: 2px solid #555; border-radius: 6px; }
+    .active { border-color: #FFD700; transform: scale(1.12); }
+    .btn {
+      position: fixed; background: rgba(0,0,0,0.45); color: white;
+      border: 2px solid rgba(255,255,255,0.8); border-radius: 12px;
+      font-weight: bold; font-size: 14px; display: flex; align-items: center; justify-content: center;
+    }
+    .btn:active { background: rgba(255,255,255,0.35); }
+    #up { bottom: 135px; left: 72px; width: 54px; height: 54px; }
+    #down { bottom: 20px; left: 72px; width: 54px; height: 54px; }
+    #left { bottom: 78px; left: 14px; width: 54px; height: 54px; }
+    #right { bottom: 78px; left: 130px; width: 54px; height: 54px; }
+    #jump { bottom: 25px; right: 20px; width: 75px; height: 60px; }
+    #place { bottom: 100px; right: 20px; width: 75px; height: 52px; background: rgba(46,125,50,0.75); }
+    #break { bottom: 100px; right: 105px; width: 75px; height: 52px; background: rgba(198,40,40,0.75); }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="crosshair">+</div>
+  <div id="hotbar">
+    <div class="slot active" style="background:#4CAF50" ontouchstart="sel(0,this)" onclick="sel(0,this)"></div>
+    <div class="slot" style="background:#795548" ontouchstart="sel(1,this)" onclick="sel(1,this)"></div>
+    <div class="slot" style="background:#9E9E9E" ontouchstart="sel(2,this)" onclick="sel(2,this)"></div>
+    <div class="slot" style="background:#D7CCC8" ontouchstart="sel(3,this)" onclick="sel(3,this)"></div>
+  </div>
+  <div id="up" class="btn">▲</div>
+  <div id="down" class="btn">▼</div>
+  <div id="left" class="btn">◀</div>
+  <div id="right" class="btn">▶</div>
+  <div id="jump" class="btn">SALTAR</div>
+  <div id="place" class="btn">+ PONER</div>
+  <div id="break" class="btn">- QUITAR</div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    window.addEventListener('resize', resize); resize();
+
+    const colors = [
+      ['#4CAF50', '#388E3C', '#2E7D32'],
+      ['#795548', '#5D4037', '#4E342E'],
+      ['#9E9E9E', '#757575', '#616161'],
+      ['#D7CCC8', '#BCAAA4', '#A1887F']
+    ];
+    let currentMat = 0;
+    function sel(i, el) {
+      currentMat = i;
+      document.querySelectorAll('.slot').forEach(s => s.classList.remove('active'));
+      el.classList.add('active');
+    }
+
+    const world = new Map();
+    const key = (x, y, z) => `${x},${y},${z}`;
+    function setBlock(x, y, z, type) { world.set(key(x, y, z), { x, y, z, type }); }
+
+    for (let x = -7; x <= 7; x++) {
+      for (let z = -7; z <= 7; z++) {
+        const h = Math.round(Math.sin(x * 0.4) * Math.cos(z * 0.4));
+        setBlock(x, h, z, 0);
+        setBlock(x, h - 1, z, 1);
+      }
+    }
+    setBlock(2, 1, 2, 3); setBlock(2, 2, 2, 3); setBlock(2, 3, 2, 0);
+
+    const player = { x: 0.5, y: 3.5, z: 0.5, vy: 0, yaw: 0, pitch: -0.2, ground: false };
+    const keys = { up: false, down: false, left: false, right: false };
+
+    function bind(id, k) {
+      const el = document.getElementById(id);
+      el.addEventListener('touchstart', e => { e.preventDefault(); keys[k] = true; });
+      el.addEventListener('touchend', e => { e.preventDefault(); keys[k] = false; });
+    }
+    bind('up', 'up'); bind('down', 'down'); bind('left', 'left'); bind('right', 'right');
+
+    document.getElementById('jump').addEventListener('touchstart', e => {
+      e.preventDefault();
+      if (player.ground) { player.vy = 0.22; player.ground = false; }
+    });
+
+    let lx = 0, ly = 0, camTouchId = null;
+    canvas.addEventListener('touchstart', e => {
+      const t = e.changedTouches[0];
+      camTouchId = t.identifier; lx = t.clientX; ly = t.clientY;
+    });
+    canvas.addEventListener('touchmove', e => {
+      for (let t of e.changedTouches) {
+        if (t.identifier === camTouchId) {
+          player.yaw += (t.clientX - lx) * 0.006;
+          player.pitch = Math.max(-1.3, Math.min(1.3, player.pitch + (t.clientY - ly) * 0.006));
+          lx = t.clientX; ly = t.clientY;
+        }
+      }
+    });
+
+    function raycast() {
+      const dx = Math.sin(player.yaw) * Math.cos(player.pitch);
+      const dy = Math.sin(player.pitch);
+      const dz = Math.cos(player.yaw) * Math.cos(player.pitch);
+      let prev = null;
+      for (let d = 0.2; d < 5.5; d += 0.1) {
+        const bx = Math.floor(player.x + dx * d);
+        const by = Math.floor(player.y + 0.6 + dy * d);
+        const bz = Math.floor(player.z + dz * d);
+        const hit = world.get(key(bx, by, bz));
+        if (hit) return { hit, prev };
+        prev = { x: bx, y: by, z: bz };
+      }
+      return null;
+    }
+
+    document.getElementById('break').addEventListener('touchstart', e => {
+      e.preventDefault();
+      const r = raycast();
+      if (r && r.hit) world.delete(key(r.hit.x, r.hit.y, r.hit.z));
+    });
+
+    document.getElementById('place').addEventListener('touchstart', e => {
+      e.preventDefault();
+      const r = raycast();
+      if (r && r.prev) setBlock(r.prev.x, r.prev.y, r.prev.z, currentMat);
+    });
+
+    function solid(x, y, z) {
+      return world.has(key(Math.floor(x), Math.floor(y), Math.floor(z)));
+    }
+
+    function project(x, y, z) {
+      let dx = x - player.x, dy = y - (player.y + 0.6), dz = z - player.z;
+      const cy = Math.cos(-player.yaw), sy = Math.sin(-player.yaw);
+      let rx = dx * cy - dz * sy, rz = dx * sy + dz * cy;
+      const cp = Math.cos(-player.pitch), sp = Math.sin(-player.pitch);
+      let ry = dy * cp - rz * sp; rz = dy * sp + rz * cp;
+      if (rz <= 0.1) return null;
+      const fov = Math.min(canvas.width, canvas.height) * 0.85;
+      return { x: canvas.width / 2 + (rx / rz) * fov, y: canvas.height / 2 - (ry / rz) * fov, z: rz };
+    }
+
+    const faces = [
+      { d:, c: 0, v: [[0,1,0],[1,1,0],[1,1,1],[0,1,1]] },
+      { d: [0,-1,0], c: 2, v: [[0,0,0],[0,0,1],[1,0,1],[1,0,0]] },
+      { d:, c: 1, v: [[1,0,0],[1,0,1],[1,1,1],[1,1,0]] },
+      { d: [-1,0,0], c: 1, v: [[0,0,0],[0,1,0],[0,1,1],[0,0,1]] },
+      { d:, c: 2, v: [[0,0,1],[0,1,1],[1,1,1],[1,0,1]] },
+      { d: [0,0,-1], c: 1, v: [[0,0,0],[1,0,0],[1,1,0],[0,1,0]] }
+    ];
+
+    function loop() {
+      const spd = 0.09;
+      let mx = 0, mz = 0;
+      if (keys.up) { mx += Math.sin(player.yaw) * spd; mz += Math.cos(player.yaw) * spd; }
+      if (keys.down) { mx -= Math.sin(player.yaw) * spd; mz -= Math.cos(player.yaw) * spd; }
+      if (keys.left) { mx -= Math.cos(player.yaw) * spd; mz += Math.sin(player.yaw) * spd; }
+      if (keys.right) { mx += Math.cos(player.yaw) * spd; mz -= Math.sin(player.yaw) * spd; }
+
+      if (!solid(player.x + mx, player.y, player.z) && !solid(player.x + mx, player.y + 1, player.z)) player.x += mx;
+      if (!solid(player.x, player.y, player.z + mz) && !solid(player.x, player.y + 1, player.z + mz)) player.z += mz;
+
+      player.vy -= 0.012;
+      if (solid(player.x, player.y + player.vy, player.z)) {
+        if (player.vy < 0) { player.y = Math.floor(player.y + player.vy) + 1.001; player.ground = true; }
+        player.vy = 0;
+      } else {
+        player.y += player.vy; player.ground = false;
+      }
+      if (player.y < -12) { player.x = 0.5; player.y = 4; player.z = 0.5; player.vy = 0; }
+
+      ctx.fillStyle = '#87CEEB';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const quads = [];
+      for (const b of world.values()) {
+        const dist = Math.hypot(b.x + 0.5 - player.x, b.z + 0.5 - player.z);
+        if (dist > 14) continue;
+        for (const f of faces) {
+          if (world.has(key(b.x + f.d[0], b.y + f.d[1], b.z + f.d[2]))) continue;
+          const pts = f.v.map(v => project(b.x + v[0], b.y + v[1], b.z + v[2]));
+          if (pts.some(p => !p)) continue;
+          const avgZ = pts.reduce((a, p) => a + p.z, 0) / 4;
+          quads.push({ pts, z: avgZ, color: colors[b.type][f.c] });
+        }
+      }
+      quads.sort((a, b) => b.z - a.z);
+
+      for (const q of quads) {
+        ctx.beginPath();
+        ctx.moveTo(q.pts[0].x, q.pts[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(q.pts[i].x, q.pts[i].y);
+        ctx.closePath();
+        ctx.fillStyle = q.color;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+        ctx.stroke();
+      }
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
